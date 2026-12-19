@@ -1,3 +1,5 @@
+import { apiUrl } from './nativeBridge';
+
 export function isRunningInIframe(): boolean {
   if (typeof window === 'undefined') return false;
   try {
@@ -154,7 +156,7 @@ export async function tryRefreshAistudioPreviewSession(): Promise<boolean> {
   const controller = new AbortController();
   const timerId = window.setTimeout(() => controller.abort(), 4500);
   try {
-    const res = await fetch('/api/health', {
+    const res = await fetch(apiUrl('/api/health'), {
       method: 'GET',
       credentials: 'include',
       redirect: 'follow',
@@ -175,7 +177,7 @@ export async function checkApiHealthWithCookies(): Promise<boolean> {
   const controller = new AbortController();
   const timerId = window.setTimeout(() => controller.abort(), 4500);
   try {
-    const res = await fetch('/api/health', {
+    const res = await fetch(apiUrl('/api/health'), {
       method: 'GET',
       credentials: 'include',
       redirect: 'manual',
