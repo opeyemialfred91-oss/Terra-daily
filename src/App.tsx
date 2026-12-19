@@ -9,6 +9,7 @@ import {
   ProfileDraft,
 } from './components/AuthModal';
 import { CloudSyncView } from './components/CloudSyncView';
+import { CookieAccessPrompt } from './components/CookieAccessPrompt';
 import {
   DailyPlannerView,
   PlannerToolSpace,
@@ -5189,6 +5190,7 @@ function DashboardShell() {
         onSkipOnboarding={handleSkipOnboarding}
       />
 
+      <CookieAccessPrompt />
       <OfflineIndicator />
     </div>
   );

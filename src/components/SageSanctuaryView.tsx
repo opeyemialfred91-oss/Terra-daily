@@ -28,6 +28,10 @@ import {
 } from '../lib/ageTone';
 import { formatDateShort } from '../lib/formatters';
 import {
+  isPreviewBlockError,
+  tryRequestIframeStorageAccess,
+} from '../lib/previewConnectivity';
+import {
   SAGE_FOREST_CANOPY_IMAGE,
   SAGE_PORTRAIT_IMAGE,
   TOOL_IMAGES,
@@ -1033,7 +1037,15 @@ export function SageSanctuaryView({
                         <button
                           type="button"
                           disabled={chatLoading}
-                          onClick={() => onSendMessage(lastSentMessage, lastSentOptions)}
+                          onClick={() => {
+                            if (isPreviewBlockError(chatError)) {
+                              void tryRequestIframeStorageAccess().finally(() => {
+                                onSendMessage(lastSentMessage, lastSentOptions);
+                              });
+                              return;
+                            }
+                            onSendMessage(lastSentMessage, lastSentOptions);
+                          }}
                           className="min-h-[36px] px-3.5 py-1.5 rounded-2xl border border-rose-500/45 font-semibold hover:bg-rose-500/15 disabled:opacity-50 inline-flex items-center gap-1.5"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />

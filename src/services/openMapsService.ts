@@ -1,4 +1,10 @@
 import { apiUrl } from '../lib/nativeBridge';
+import {
+  isRunningInIframe,
+  notifyCookieAccessNeeded,
+  tryRefreshAistudioPreviewSession,
+  tryRequestIframeStorageAccess,
+} from '../lib/previewConnectivity';
 import { LamyRouteOption, LamyTravelMode } from '../types/telemetry';
 
 export interface OsmSearchPlace {
@@ -36,7 +42,7 @@ async function fetchOsmJsonWithRetry<T extends { error?: string }>(
     try {
       res = await fetch(apiUrl(path), {
         ...init,
-        credentials: 'same-origin',
+        credentials: 'include',
         redirect: 'manual',
         signal: controller.signal,
       });
@@ -45,11 +51,20 @@ async function fetchOsmJsonWithRetry<T extends { error?: string }>(
       options.externalSignal?.removeEventListener('abort', onExternalAbort);
       if (options.externalSignal?.aborted) throw err;
       if (attempt < maxAttempts) {
+        const isTimeout = err instanceof DOMException && err.name === 'AbortError';
+        if (attempt === 1 && isRunningInIframe() && !isTimeout) {
+          await tryRequestIframeStorageAccess();
+          await tryRefreshAistudioPreviewSession();
+        }
         await new Promise((r) => window.setTimeout(r, 350 * attempt));
         continue;
       }
       if (err instanceof DOMException && err.name === 'AbortError') {
         throw new Error('Map lookup took a bit too long. Please tap Retry.');
+      }
+      if (isRunningInIframe()) {
+        notifyCookieAccessNeeded();
+        throw new Error('Please accept essential cookies in the prompt to connect maps inside this window, then tap Retry.');
       }
       throw new Error('Connection drop reaching map services. Please check your connection and try again.');
     } finally {
@@ -58,6 +73,16 @@ async function fetchOsmJsonWithRetry<T extends { error?: string }>(
     }
 
     if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+      if (attempt < maxAttempts && isRunningInIframe()) {
+        await tryRequestIframeStorageAccess();
+        await tryRefreshAistudioPreviewSession();
+        await new Promise((r) => window.setTimeout(r, 300));
+        continue;
+      }
+      if (isRunningInIframe()) {
+        notifyCookieAccessNeeded();
+        throw new Error('Please accept essential cookies in the prompt to connect maps inside this window, then tap Retry.');
+      }
       throw new Error(
         'This app link redirected to a login or security check before reaching maps. Open your public app URL directly (or disable Deployment Protection on Vercel) and try again.'
       );

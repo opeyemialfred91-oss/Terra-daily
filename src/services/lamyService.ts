@@ -2,6 +2,12 @@ import { auth, getSageAuthHeaders, SageAuthRequiredError } from '../lib/firebase
 import { trackAnalyticsEvent } from '../lib/monitoring';
 import { apiUrl } from '../lib/nativeBridge';
 import {
+  isRunningInIframe,
+  notifyCookieAccessNeeded,
+  tryRefreshAistudioPreviewSession,
+  tryRequestIframeStorageAccess,
+} from '../lib/previewConnectivity';
+import {
   LamyGuidanceResult,
   LamyLiveUpdateResult,
   LamyRouteOption,
@@ -65,7 +71,7 @@ async function probeLamyApiHealth(): Promise<{
   try {
     const res = await fetch(apiUrl('/api/health'), {
       method: 'GET',
-      credentials: 'same-origin',
+      credentials: 'include',
       redirect: 'manual',
       cache: 'no-store',
       signal: controller.signal,
@@ -124,7 +130,7 @@ async function postToLamyWithRetry<T extends { error?: string; code?: string }>(
         headers,
         body: serializedBody,
         signal: controller.signal,
-        credentials: 'same-origin',
+        credentials: 'include',
         redirect: 'manual',
         ...(attempt < maxAttempts ? { cache: 'no-store' as RequestCache } : {}),
       });
@@ -135,6 +141,11 @@ async function postToLamyWithRetry<T extends { error?: string; code?: string }>(
         throw err;
       }
       if (attempt < maxAttempts) {
+        const isTimeout = err instanceof DOMException && err.name === 'AbortError';
+        if (attempt === 1 && isRunningInIframe() && !isTimeout) {
+          await tryRequestIframeStorageAccess();
+          await tryRefreshAistudioPreviewSession();
+        }
         await waitMs(attempt * 360 + Math.round(Math.random() * 140));
         continue;
       }
@@ -146,8 +157,9 @@ async function postToLamyWithRetry<T extends { error?: string; code?: string }>(
       }
       const probe = await probeLamyApiHealth();
       if (probe.kind === 'redirect' || probe.kind === 'html') {
+        notifyCookieAccessNeeded();
         throw new Error(
-          'This app link redirected to a login or security check before reaching Lamy. Open your public app URL directly in a browser tab (or turn off Vercel Deployment Protection for testers) and try again.'
+          'Please accept essential cookies in the prompt to connect Lamy inside this window, then tap Retry.'
         );
       }
       if (probe.kind === 'http_error') {
@@ -161,9 +173,12 @@ async function postToLamyWithRetry<T extends { error?: string; code?: string }>(
         );
       }
       const inIframe = typeof window !== 'undefined' && window.top !== window.self;
+      if (inIframe) {
+        notifyCookieAccessNeeded();
+      }
       throw new Error(
         inIframe
-          ? 'This preview window is blocking connections to the app server. Open the public app URL directly in its own browser tab (and allow cookies or pause any ad blocker/VPN for this site), then try Lamy again.'
+          ? 'Please accept essential cookies in the prompt to connect Lamy inside this window, then tap Retry.'
           : 'Your browser could not connect to the app server. Check that no ad blocker, VPN, or firewall is blocking this site, refresh the page, and tap Retry.'
       );
     } finally {
@@ -172,7 +187,20 @@ async function postToLamyWithRetry<T extends { error?: string; code?: string }>(
     }
 
     if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
-      throw new Error('Your session needs a quick refresh—please reload this page once and try again.');
+      if (attempt < maxAttempts && isRunningInIframe()) {
+        await tryRequestIframeStorageAccess();
+        await tryRefreshAistudioPreviewSession();
+        await waitMs(attempt * 320);
+        continue;
+      }
+      if (isRunningInIframe()) {
+        notifyCookieAccessNeeded();
+      }
+      throw new Error(
+        isRunningInIframe()
+          ? 'Please accept essential cookies in the prompt to connect Lamy inside this window, then tap Retry.'
+          : 'Your session needs a quick refresh—please reload this page once and try again.'
+      );
     }
 
     const contentType = (res.headers.get('content-type') || '').toLowerCase();

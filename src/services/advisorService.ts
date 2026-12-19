@@ -2,6 +2,12 @@ import { auth, getSageAuthHeaders, SageAuthRequiredError } from '../lib/firebase
 import { trackAnalyticsEvent } from '../lib/monitoring';
 import { apiUrl } from '../lib/nativeBridge';
 import {
+  isRunningInIframe,
+  notifyCookieAccessNeeded,
+  tryRefreshAistudioPreviewSession,
+  tryRequestIframeStorageAccess,
+} from '../lib/previewConnectivity';
+import {
   HealthAdvisorAnalysis,
   HealthAdvisorTelemetry,
   SageChatAttachment,
@@ -49,7 +55,7 @@ async function probeApiHealth(): Promise<ApiHealthProbeResult> {
   try {
     const res = await fetch(apiUrl('/api/health'), {
       method: 'GET',
-      credentials: 'same-origin',
+      credentials: 'include',
       redirect: 'manual',
       cache: 'no-store',
       signal: controller.signal,
@@ -140,7 +146,7 @@ async function postToSageWithRetry<T extends { error?: string; code?: string }>(
         headers,
         body: serializedBody,
         signal: controller.signal,
-        credentials: 'same-origin',
+        credentials: 'include',
         redirect: 'manual',
         ...(attempt < maxAttempts ? { cache: 'no-store' as RequestCache } : {}),
       });
@@ -149,6 +155,10 @@ async function postToSageWithRetry<T extends { error?: string; code?: string }>(
       const isTimeout =
         networkErr instanceof DOMException && networkErr.name === 'AbortError';
       if (attempt < maxAttempts) {
+        if (attempt === 1 && isRunningInIframe() && !isTimeout) {
+          await tryRequestIframeStorageAccess();
+          await tryRefreshAistudioPreviewSession();
+        }
         const jitter = Math.round(Math.random() * 200);
         await waitMs(attempt * 420 + jitter);
         continue;
@@ -202,8 +212,11 @@ async function postToSageWithRetry<T extends { error?: string; code?: string }>(
 
       const probe = await probeApiHealth();
       if (probe.kind === 'redirect' || probe.kind === 'html') {
+        notifyCookieAccessNeeded();
         throw new Error(
-          'This app link redirected to a login or security check before reaching Sage. Open your public app URL directly in a browser tab (or turn off Vercel Deployment Protection for testers) and try again.'
+          isRunningInIframe()
+            ? 'Please accept essential cookies in the prompt to connect Sage inside this window, then tap Retry.'
+            : 'This app link redirected to a login or security check before reaching Sage. Open your public app URL directly in a browser tab (or turn off Vercel Deployment Protection for testers) and try again.'
         );
       }
       if (probe.kind === 'http_error') {
@@ -217,9 +230,12 @@ async function postToSageWithRetry<T extends { error?: string; code?: string }>(
         );
       }
       const inIframe = typeof window !== 'undefined' && window.top !== window.self;
+      if (inIframe) {
+        notifyCookieAccessNeeded();
+      }
       throw new Error(
         inIframe
-          ? 'This preview window is blocking connections to the app server. Open the public app URL directly in its own browser tab (and allow cookies or pause any ad blocker/VPN for this site), then try Sage again.'
+          ? 'Please accept essential cookies in the prompt to connect Sage inside this window, then tap Retry.'
           : 'Your browser could not connect to the app server. Check that no ad blocker, VPN, or firewall is blocking this site, refresh the page, and tap Retry.'
       );
     } finally {
@@ -227,8 +243,19 @@ async function postToSageWithRetry<T extends { error?: string; code?: string }>(
     }
 
     if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+      if (attempt < maxAttempts && isRunningInIframe()) {
+        await tryRequestIframeStorageAccess();
+        await tryRefreshAistudioPreviewSession();
+        await waitMs(attempt * 320);
+        continue;
+      }
+      if (isRunningInIframe()) {
+        notifyCookieAccessNeeded();
+      }
       throw new Error(
-        'Your session needs a quick refresh—please reload this page once and try again.'
+        isRunningInIframe()
+          ? 'Please accept essential cookies in the prompt to connect Sage inside this window, then tap Retry.'
+          : 'Your session needs a quick refresh—please reload this page once and try again.'
       );
     }
 

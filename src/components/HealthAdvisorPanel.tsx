@@ -29,6 +29,10 @@ import {
   getSageWelcomeMessage,
 } from '../lib/ageTone';
 import { formatDateShort, formatDuration } from '../lib/formatters';
+import {
+  isPreviewBlockError,
+  tryRequestIframeStorageAccess,
+} from '../lib/previewConnectivity';
 import { SAGE_PORTRAIT_IMAGE } from '../lib/toolImages';
 import {
   SageChatRequestOptions,
@@ -1438,7 +1442,15 @@ export function HealthAdvisorPanel({
                         <button
                           type="button"
                           disabled={chatLoading}
-                          onClick={() => onSendMessage(lastSentMessage, lastSentOptions)}
+                          onClick={() => {
+                            if (isPreviewBlockError(chatError)) {
+                              void tryRequestIframeStorageAccess().finally(() => {
+                                onSendMessage(lastSentMessage, lastSentOptions);
+                              });
+                              return;
+                            }
+                            onSendMessage(lastSentMessage, lastSentOptions);
+                          }}
                           className="min-h-[30px] px-2.5 py-1 rounded-md border border-rose-500/40 font-semibold hover:bg-rose-500/15 disabled:opacity-50 flex items-center gap-1.5 transition-colors"
                         >
                           <RotateCcw className="w-3 h-3" />
